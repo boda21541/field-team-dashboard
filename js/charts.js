@@ -15,16 +15,20 @@ function columnChart(rows, unit) {           // rows: [{label, value}]
   ${rows.map((r, i) => `<div class="slot" ${tip(`Week of ${r.label}: ${r.value} ${unit}`)}><span class="col" style="height:${r.value / top * 100}%">${i === rows.length - 1 ? `<em>${r.value}</em>` : ''}</span></div>`).join('')}</div>
   <div class="xlab">${rows.map(r => `<span>${esc(r.label)}</span>`).join('')}</div></div>` + dataTable(['Week of', 'Completed'], rows.map(r => [r.label, r.value]));
 }
-function barChart(rows) {                    // rows: [{region, pct, seen, total}]
-  return `<div class="bars">${rows.map(r => `<div class="bar-row" ${tip(`${r.region}: ${r.seen} of ${r.total} visited (${r.pct}%)`)}>
+function barChart(rows, say, heads, cells) {   // rows: [{region, pct}]
+  return `<div class="bars">${rows.map(r => `<div class="bar-row" ${tip(say(r))}>
   <span class="bar-name">${esc(r.region)}</span><span class="bar-track"><span class="bar" style="width:${r.pct}%"></span></span><span class="bar-val">${r.pct}%</span></div>`).join('')}</div>`
-  + dataTable([cfg('region'), 'Visited', 'Total', '%'], rows.map(r => [r.region, r.seen, r.total, r.pct]));
+  + dataTable(heads, rows.map(cells));
 }
-const STATUS_ICON = { 'Working': '✓', 'Minor issues': '!', 'Needs repair': '▲', 'Inactive': '✕', 'Completed': '✓', 'Planned': '○', 'Overdue': '!', 'Cancelled': '–', 'Low': '!', 'OK': '✓', 'Late': '!', 'Missing': '✕', 'On time': '✓', 'Pending': '○' };
-const STATUS_TONE = { 'Working': 'good', 'Minor issues': 'warn', 'Needs repair': 'serious', 'Inactive': 'crit', 'Completed': 'good', 'Planned': 'info', 'Overdue': 'crit', 'Cancelled': 'mute', 'Low': 'crit', 'OK': 'good', 'Late': 'warn', 'Missing': 'crit', 'On time': 'good', 'Pending': 'mute' };
-const pill = s => `<span class="pill"><i class="${STATUS_TONE[s] || 'mute'}">${STATUS_ICON[s] || '•'}</i>${esc(s)}</span>`;
+const STATUS_ICON = { 'On schedule': '✓', 'Finished': '✓', 'Behind': '!', 'Not started': '○', 'No dates': '–', 'Within budget': '✓', 'Over budget': '!', 'Ahead of work': '▲', 'No budget': '–', 'Completed': '✓', 'Planned': '○', 'Overdue': '!', 'Cancelled': '–', 'Low': '!', 'OK': '✓', 'Late': '!', 'Missing': '✕', 'On time': '✓', 'Pending': '○' };
+const STATUS_TONE = { 'On schedule': 'good', 'Finished': 'good', 'Behind': 'crit', 'Not started': 'info', 'No dates': 'mute', 'Within budget': 'good', 'Over budget': 'crit', 'Ahead of work': 'warn', 'No budget': 'mute', 'Completed': 'good', 'Planned': 'info', 'Overdue': 'crit', 'Cancelled': 'mute', 'Low': 'crit', 'OK': 'good', 'Late': 'warn', 'Missing': 'crit', 'On time': 'good', 'Pending': 'mute' };
+const level = s => levels().indexOf(s);
+const tone = s => level(s) >= 0 ? ['good', 'warn', 'serious', 'crit'][level(s)] : STATUS_TONE[s] || 'mute';
+const icon = s => level(s) >= 0 ? ['✓', '!', '▲', '✕'][level(s)] : STATUS_ICON[s] || '•';
+const pill = s => `<span class="pill"><i class="${tone(s)}">${icon(s)}</i>${esc(s)}</span>`;
+const meter = v => `<span class="meter"><span><b style="width:${Math.max(0, Math.min(100, Number(v) || 0))}%"></b></span>${Number(v) || 0}%</span>`;
 function splitBar(rows) {                    // rows: [{label, value}]
   const total = rows.reduce((a, r) => a + r.value, 0) || 1;
-  return `<div class="split">${rows.filter(r => r.value).map(r => `<span class="${STATUS_TONE[r.label]}" style="flex:${r.value}" ${tip(`${r.label}: ${r.value} (${pct(r.value, total)}%)`)}>${r.value / total > .09 ? pct(r.value, total) + '%' : ''}</span>`).join('')}</div>
+  return `<div class="split">${rows.filter(r => r.value).map(r => `<span class="${tone(r.label)}" style="flex:${r.value}" ${tip(`${r.label}: ${r.value} (${pct(r.value, total)}%)`)}>${r.value / total > .09 ? pct(r.value, total) + '%' : ''}</span>`).join('')}</div>
   <div class="legend">${rows.map(r => pill(r.label)).join('')}</div>` + dataTable(['Status', 'Count'], rows.map(r => [r.label, r.value]));
 }

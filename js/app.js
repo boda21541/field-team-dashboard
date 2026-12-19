@@ -1,15 +1,17 @@
 const $ = s => document.querySelector(s);
-const PAGES = { dashboard: () => 'Dashboard', sites: () => cfg('sites'), members: () => cfg('members'), visits: () => 'Visits', reports: () => 'Daily reports',
+const PAGES = { dashboard: () => 'Dashboard', stakeholder: () => 'Stakeholder report', sites: () => cfg('sites'), members: () => cfg('members'), visits: () => 'Visits', reports: () => 'Daily reports',
   inventory: () => 'Inventory', rankings: () => 'Rankings', monthly: () => 'Monthly report', resources: () => 'Resources', settings: () => 'Settings' };
-const ui = { q: '', filter: '', date: null, month: null, limit: 50 };
-const page = () => PAGES[location.hash.slice(1)] ? location.hash.slice(1) : 'dashboard';
+const ui = { q: '', filter: '', date: null, month: null, region: '', limit: 50 };
+const page = () => { const p = location.hash.slice(1); return Object.hasOwn(PAGES, p) && (p !== 'stakeholder' || tracking()) ? p : 'dashboard'; };
 const opts = (list, label) => list.map(r => [r.id, label(r)]);
 
 /* One schema per table drives its list, form, CSV export and CSV import. */
 const SCHEMA = {
   sites: { one: () => cfg('site'), fields: () => [['code', 'Code'], ['name', 'Name', { req: 1 }], ['region', cfg('region'), { req: 1 }], ['memberId', cfg('member'), { select: opts(DB.members, m => m.name), ref: 'members' }],
-      ['status', 'Status', { select: SITE_STATUS.map(s => [s, s]), req: 1 }], ['contact', 'Contact'], ['notes', 'Notes', { area: 1 }]],
-    cols: ['code', 'name', 'region', 'memberId', 'status'], filter: ['status', () => SITE_STATUS], sort: (a, b) => a.name.localeCompare(b.name), used: r => DB.visits.some(v => v.siteId === r.id) || DB.inventory.some(v => v.siteId === r.id) },
+      ['status', 'Status', { select: levels().map(s => [s, s]), req: 1 }],
+      ...(cfg('partner') ? [['partner', cfg('partner')]] : []), ...(tracking() ? [['start', 'Start date', { type: 'date' }], ['end', 'Target date', { type: 'date' }], ['progress', 'Progress %', { type: 'number', max: 100 }], ['budget', 'Budget', { type: 'number' }], ['spent', 'Spent', { type: 'number' }]] : []),
+      ...(cfg('metric') ? [['metric', cfg('metric'), { type: 'number' }]] : []), ['contact', 'Contact'], ['notes', 'Notes', { area: 1 }]],
+    get cols() { return ['code', 'name', 'region', 'memberId', ...(tracking() ? ['progress', 'end'] : []), 'status']; }, filter: ['status', levels], sort: (a, b) => a.name.localeCompare(b.name), used: r => DB.visits.some(v => v.siteId === r.id) || DB.inventory.some(v => v.siteId === r.id) },
   members: { one: () => cfg('member'), fields: () => [['name', 'Name', { req: 1 }], ['role', 'Role'], ['region', cfg('region')], ['phone', 'Phone'], ['active', 'Active', { select: [['Yes', 'Yes'], ['No', 'No']], req: 1 }]],
     cols: ['name', 'role', 'region', 'phone', 'active'], sort: (a, b) => a.name.localeCompare(b.name), used: r => ['visits', 'reports', 'sites'].some(t => DB[t].some(v => v.memberId === r.id)) },
   visits: { one: () => 'Visit', fields: () => [['date', 'Date', { type: 'date', req: 1 }], ['siteId', cfg('site'), { select: opts(DB.sites, s => s.name), ref: 'sites', req: 1 }], ['memberId', cfg('member'), { select: opts(DB.members, m => m.name), ref: 'members', req: 1 }],
@@ -30,6 +32,7 @@ function show(t, r, k) {                     // plain-text value of a cell
 function cell(t, r, k) {
   const v = show(t, r, k);
   if (k === 'status' || k === '_stock') return pill(v);
+  if (k === 'progress') return meter(v);
   if (k === 'link') return /^https?:\/\//i.test(v) ? `<a href="${esc(v)}" target="_blank" rel="noopener noreferrer">Open</a>` : '';
   return esc(v);
 }
@@ -61,23 +64,24 @@ function openDialog(html) { const d = $('#dlg'); d.innerHTML = html; if (!d.open
 function field([k, label, o = {}], v) {
   const a = `name="${k}" id="f-${k}" ${o.req ? 'required' : ''}`;
   const input = o.select ? `<select ${a}><option value="">Choose…</option>${o.select.map(([id, n]) => `<option value="${esc(id)}" ${id === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`
-    : o.area ? `<textarea ${a} rows="3">${esc(v)}</textarea>` : `<input ${a} type="${o.type || 'text'}" ${o.type === 'number' ? 'min="0"' : ''} value="${esc(v)}">`;
+    : o.area ? `<textarea ${a} rows="3">${esc(v)}</textarea>` : `<input ${a} type="${o.type || 'text'}" ${o.type === 'number' ? `min="0" step="any" ${o.max ? `max="${o.max}"` : ''}` : ''} value="${esc(v)}">`;
   return `<label for="f-${k}">${esc(label)}${input}</label>`;
 }
 function editForm(t, rec, title) {
-  const S = SCHEMA[t], r = rec || { date: today(), updated: today(), active: 'Yes', status: t === 'visits' ? 'Planned' : t === 'sites' ? 'Working' : '' };
+  const S = SCHEMA[t], r = rec || { date: today(), updated: today(), active: 'Yes', status: t === 'visits' ? 'Planned' : t === 'sites' ? levels()[0] : '' };
   openDialog(`<form id="rec"><h2 id="dlg-title">${esc(title || (rec ? 'Edit ' : 'Add ') + S.one().toLowerCase())}</h2>${S.fields().map(f => field(f, r[f[0]] ?? '')).join('')}<p class="err" id="err"></p>
   <div class="row">${rec ? '<button type="button" class="btn danger" id="del">Delete</button>' : ''}<span class="grow"></span><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></form>`);
   $('#rec').onsubmit = e => {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(e.target));
     if (t === 'visits' && data.status === 'Completed' && data.date > today()) return $('#err').textContent = 'A visit in the future cannot be completed yet.';
+    if (data.start && data.end && data.end < data.start) return $('#err').textContent = 'The target date must be after the start date.';
     if (data.link && !/^https?:\/\//i.test(data.link)) return $('#err').textContent = 'The link must start with http:// or https://';
     if (rec) Object.assign(rec, data); else DB[t].push({ id: newId(), ...data });
     commit('Saved');
   };
   if (rec) $('#del').onclick = () => {
-    if (S.used && S.used(rec)) return $('#err').textContent = 'Other records use this one, so it cannot be deleted.' + (t === 'members' ? ' Set Active to No instead.' : ' Set its status to Inactive instead.');
+    if (S.used && S.used(rec)) return $('#err').textContent = 'Other records use this one, so it cannot be deleted.' + (t === 'members' ? ' Set Active to No instead.' : ` Set its status to ${levels()[3]} instead.`);
     if (!confirm('Delete this record? This cannot be undone.')) return;
     DB[t] = DB[t].filter(x => x !== rec); commit('Deleted');
   };
@@ -99,19 +103,48 @@ const tile = (label, value, note, href) => `<a class="tile" href="#${href}"><spa
 function dashboard() {
   const t = today(), over = DB.visits.filter(isOverdue), due = DB.visits.filter(v => v.date === t && v.status !== 'Cancelled');
   const cov = regionCoverage(), seen = cov.reduce((a, r) => a + r.seen, 0), team = activeMembers(), planned = team.filter(m => DB.reports.some(r => r.memberId === m.id && r.date === t && r.plan));
-  const low = DB.inventory.filter(isLow), fixes = DB.sites.filter(s => s.status === 'Needs repair' || s.status === 'Inactive');
+  const low = DB.inventory.filter(isLow), [, , l3, l4] = levels(), fixes = DB.sites.filter(s => s.status === l3 || s.status === l4);
   const ranked = over.slice().sort((a, b) => a.date.localeCompare(b.date)).slice(0, 6);
-  return `<section class="tiles">${[
-    tile(cfg('sites'), DB.sites.length.toLocaleString(), `${fixes.length} need repair or inactive`, 'sites'),
+  return `${samples()}${tracking() ? trackCards() : ''}<section class="tiles">${[
+    tile(cfg('sites'), DB.sites.length.toLocaleString(), `${fixes.length} ${l3.toLowerCase()} or ${l4.toLowerCase()}`, 'sites'),
     tile('Covered, last ' + cfg('coverageDays') + ' days', (pct(seen, DB.sites.length) ?? 0) + '%', `${seen} of ${DB.sites.length} visited`, 'visits'),
     tile('Visits today', due.length, `${due.filter(v => v.status === 'Completed').length} completed`, 'visits'),
     tile('Overdue visits', over.length, over.length ? 'Planned date has passed' : 'Nothing overdue', 'visits'),
     tile('Plans filed today', `${planned.length} of ${team.length}`, 'Cut-off ' + cfg('planCutoff'), 'reports'),
     tile('Low stock items', low.length, `${new Set(low.map(i => i.siteId)).size} ${cfg('sites').toLowerCase()} affected`, 'inventory')].join('')}</section>
   <div class="two"><section class="card"><h2>Visits completed per week</h2><p class="muted">Last 8 weeks, current week so far</p>${columnChart(weekRows(8), 'visits completed')}</section>
-  <section class="card"><h2>Coverage by ${esc(cfg('region').toLowerCase())}</h2><p class="muted">Share of ${esc(cfg('sites').toLowerCase())} visited in the last ${esc(cfg('coverageDays'))} days</p>${barChart(cov)}</section></div>
-  <div class="two"><section class="card"><h2>${esc(cfg('site'))} condition</h2><p class="muted">All ${DB.sites.length} ${esc(cfg('sites').toLowerCase())}</p>${splitBar(SITE_STATUS.map(s => ({ label: s, value: DB.sites.filter(x => x.status === s).length })))}</section>
+  <section class="card"><h2>Coverage by ${esc(cfg('region').toLowerCase())}</h2><p class="muted">Share of ${esc(cfg('sites').toLowerCase())} visited in the last ${esc(cfg('coverageDays'))} days</p>${barChart(cov, r => `${r.region}: ${r.seen} of ${r.total} visited (${r.pct}%)`, [cfg('region'), 'Visited', 'Total', '%'], r => [r.region, r.seen, r.total, r.pct])}</section></div>
+  <div class="two"><section class="card"><h2>${esc(cfg('site'))} condition</h2><p class="muted">All ${DB.sites.length} ${esc(cfg('sites').toLowerCase())}</p>${splitBar(levels().map(s => ({ label: s, value: DB.sites.filter(x => x.status === s).length })))}</section>
   <section class="card"><h2>Oldest overdue visits</h2>${ranked.length ? `<div class="scroll"><table><thead><tr><th>Planned</th><th>${esc(cfg('site'))}</th><th>${esc(cfg('member'))}</th></tr></thead><tbody>${ranked.map(v => `<tr><td>${esc(v.date)}</td><td>${esc(siteLabel(v.siteId))}</td><td>${esc(memberLabel(v.memberId))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">No overdue visits.</p>'}</section></div>`;
+}
+
+/* ---------- progress, budget and the stakeholder report ---------- */
+function samples() {
+  return DB.settings.sample !== 'Yes' ? '' : `<section class="samples"><span class="muted">Sample data. See it set up for:</span>${Object.entries(TEMPLATES).map(([k, t]) => `<a href="?demo=${k}" ${k === (DEMO || 'field') ? 'aria-current="true"' : ''} title="${esc(t.about)}">${esc(t.label)}</a>`).join('')}</section>`;
+}
+const projects = () => DB.sites.map(projectState);
+const worst = list => list.filter(p => p.flag).sort((a, b) => (b.schedule === 'Behind') - (a.schedule === 'Behind') || a.progress - b.progress);
+function trackCards() {
+  const all = projects(), t = totals(all), bad = worst(all), reg = byRegion(all);
+  return `<section class="tiles four">${[
+    tile('Average progress', show100(t.progress), `${t.n} ${cfg('sites').toLowerCase()}, ${reg.length} ${t.n ? 'locations' : 'yet'}`, 'stakeholder'),
+    tile('Behind schedule', t.behind, t.behind ? 'Progress trails the time used' : 'None behind', 'stakeholder'),
+    tile('Spent so far', money(t.spent, true), `of ${money(t.budget, true)} budget (${show100(t.used)})`, 'stakeholder'),
+    tile('Over budget', t.over, t.over ? 'Spent more than approved' : 'None over', 'stakeholder')].join('')}</section>
+  <div class="two"><section class="card"><h2>Progress by ${esc(cfg('region').toLowerCase())}</h2><p class="muted">Average progress of ${esc(cfg('sites').toLowerCase())} in each ${esc(cfg('region').toLowerCase())}</p>${barChart(reg.map(r => ({ ...r, pct: r.progress })), r => `${r.region}: ${r.pct}% average progress, ${r.n} in total, ${r.behind} behind`, [cfg('region'), cfg('sites'), 'Progress %', 'Behind', 'Budget used %'], r => [r.region, r.n, r.pct, r.behind, r.used ?? 'n/a'])}</section>
+  <section class="card"><h2>Needs attention</h2>${bad.length ? `<div class="scroll"><table><thead><tr><th>${esc(cfg('site'))}</th><th>${esc(cfg('region'))}</th><th>Schedule</th><th>Budget</th></tr></thead><tbody>${bad.slice(0, 6).map(p => `<tr><td>${esc(p.s.name)}</td><td>${esc(p.s.region)}</td><td>${pill(p.schedule)}</td><td>${pill(p.money)}</td></tr>`).join('')}</tbody></table></div>${bad.length > 6 ? `<p class="muted"><a href="#stakeholder">See all ${bad.length}</a></p>` : ''}` : '<p class="empty">Everything is on schedule and within budget.</p>'}</section></div>`;
+}
+const reportList = () => projects().filter(p => !ui.region || p.s.region === ui.region).sort((a, b) => (a.s.region || '').localeCompare(b.s.region || '') || a.s.name.localeCompare(b.s.name));
+function stakeholder() {
+  const list = reportList(), t = totals(list), reg = byRegion(list).sort((a, b) => a.region.localeCompare(b.region)), bad = worst(list), regions = [...new Set(DB.sites.map(s => s.region))].filter(Boolean).sort();
+  const people = list.reduce((a, p) => a + Number(p.s.metric || 0), 0);
+  return `<div class="bar-tools"><label class="inline">${esc(cfg('region'))} <select id="region"><option value="">All</option>${regions.map(r => `<option ${r === ui.region ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></label><span class="grow"></span><button class="btn" data-do="export">Export CSV</button><button class="btn primary" data-do="print">Print or save as PDF</button></div>
+  <article class="card"><h2>${esc(cfg('appName'))}: stakeholder report${ui.region ? ', ' + esc(ui.region) : ''}</h2><p class="muted">Position on ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+  ${!list.length ? `<p class="empty">Add ${esc(cfg('sites').toLowerCase())} to see this report.</p></article>` : `<p class="lead">${t.behind} of ${t.n} ${esc(cfg('sites').toLowerCase())} ${t.behind === 1 ? 'is' : 'are'} behind schedule and ${t.over} ${t.over === 1 ? 'is' : 'are'} over budget. Average progress is ${t.progress}%, with ${esc(money(t.spent, true))} spent of ${esc(money(t.budget, true))}${t.used === null ? '' : ` (${t.used}%)`}.${cfg('metric') ? ` ${esc(cfg('metric'))}: ${people.toLocaleString('en-IN')}.` : ''}</p>
+  <h3>By ${esc(cfg('region').toLowerCase())}</h3><div class="scroll"><table><thead><tr><th>${esc(cfg('region'))}</th><th>${esc(cfg('sites'))}</th><th>Average progress</th><th>Behind</th><th>Budget</th><th>Spent</th><th>Used</th></tr></thead><tbody>${reg.map(r => `<tr><td>${esc(r.region)}</td><td>${r.n}</td><td>${r.progress}%</td><td>${r.behind}</td><td>${esc(money(r.budget, true))}</td><td>${esc(money(r.spent, true))}</td><td>${show100(r.used)}</td></tr>`).join('')}</tbody></table></div>
+  <h3>Needs a decision</h3>${bad.length ? `<ul>${bad.map(p => `<li><strong>${esc(p.s.name)}</strong> (${esc(p.s.region)}): ${[p.schedule === 'Behind' ? `${p.progress}% done, due ${p.s.end}` : '', p.money === 'Over budget' ? `${money(p.spent - p.budget, true)} over budget` : p.money === 'Ahead of work' ? `${p.used}% of budget used for ${p.progress}% of the work` : ''].filter(Boolean).map(esc).join('; ')}. ${esc(cfg('member'))}: ${esc(memberLabel(p.s.memberId))}.${p.s.notes ? ' ' + esc(p.s.notes) : ''}</li>`).join('')}</ul>` : '<p>None.</p>'}
+  <h3>All ${esc(cfg('sites').toLowerCase())}</h3><div class="scroll"><table><thead><tr><th>${esc(cfg('site'))}</th><th>${esc(cfg('region'))}</th>${cfg('partner') ? `<th>${esc(cfg('partner'))}</th>` : ''}<th>Progress</th><th>Target date</th><th>Schedule</th><th>Spent of budget</th><th>Budget</th></tr></thead><tbody>${list.map(p => `<tr><td>${esc(p.s.name)}</td><td>${esc(p.s.region)}</td>${cfg('partner') ? `<td>${esc(p.s.partner)}</td>` : ''}<td>${meter(p.progress)}</td><td>${esc(p.s.end)}</td><td>${pill(p.schedule)}</td><td>${p.budget ? esc(`${money(p.spent, true)} of ${money(p.budget, true)}`) : ''}</td><td>${pill(p.money)}</td></tr>`).join('')}</tbody></table></div>
+  <p class="muted note">Behind: progress is more than ${CONFIG.scheduleGap} points below the share of time used, or the target date has passed. Ahead of work: spending is more than ${CONFIG.budgetGap} points above progress.</p></article>`}`;
 }
 
 /* ---------- daily reports ---------- */
@@ -175,9 +208,10 @@ function monthly() {
 
 /* ---------- settings ---------- */
 function settings() {
-  const f = [['appName', 'Dashboard name'], ['site', 'One place you visit'], ['sites', 'Places, plural'], ['member', 'One team member'], ['members', 'Team, menu name'], ['region', 'Area grouping'], ['planCutoff', 'Morning plan cut-off', { type: 'time', req: 1 }], ['coverageDays', 'Coverage window in days', { type: 'number', req: 1 }]];
-  return `<section class="card narrow"><h2>Names and rules</h2><p class="muted">Rename things to fit your work, such as Clinic, Technician or District.</p><form id="set">${f.map(x => field(x, cfg(x[0]))).join('')}<button class="btn primary">Save settings</button></form></section>
-  <section class="card narrow"><h2>Your data</h2><p>Records are stored only in this browser. Clearing browser data removes them, so download a backup regularly.</p><div class="row wrap"><button class="btn" data-do="backup">Download backup</button><button class="btn" data-do="restore">Restore backup</button><button class="btn danger" data-do="empty">Start empty</button><button class="btn danger" data-do="demo">Load sample data</button></div></section>`;
+  const f = [['appName', 'Dashboard name'], ['site', 'One place you visit'], ['sites', 'Places, plural'], ['member', 'One team member'], ['members', 'Team, menu name'], ['region', 'Area grouping'], ['statuses', 'Four status levels, best to worst, separated by |'], ['track', 'Track dates, progress and budget', { select: [['Yes', 'Yes'], ['No', 'No']], req: 1 }], ['currency', 'Currency symbol'], ['partner', 'Partner or contractor, empty hides it'], ['metric', 'Extra number to track, empty hides it'], ['planCutoff', 'Morning plan cut-off', { type: 'time', req: 1 }], ['coverageDays', 'Coverage window in days', { type: 'number', req: 1 }]];
+  return `<section class="card narrow"><h2>Start from a setup</h2><p class="muted">Each one renames everything and loads sample data. Choose "Start empty" afterwards to keep the names and add your own records.</p><div class="row wrap">${Object.entries(TEMPLATES).map(([k, t]) => `<button class="btn" data-do="demo" data-id="${k}">${esc(t.label)}</button>`).join('')}</div></section>
+  <section class="card narrow"><h2>Names and rules</h2><p class="muted">Rename things to fit your work, such as Clinic, Technician or District.</p><form id="set">${f.map(x => field(x, cfg(x[0]))).join('')}<button class="btn primary">Save settings</button></form></section>
+  <section class="card narrow"><h2>Your data</h2><p>Records are stored only in this browser. Clearing browser data removes them, so download a backup regularly.</p><div class="row wrap"><button class="btn" data-do="backup">Download backup</button><button class="btn" data-do="restore">Restore backup</button><button class="btn danger" data-do="empty">Start empty</button></div></section>`;
 }
 
 /* ---------- files ---------- */
@@ -201,6 +235,7 @@ function exportCSV() {
   const p = page(); let rows;
   if (p === 'reports') rows = [['Date', cfg('member'), 'Plan', 'Plan time', 'Update', 'Update time'], ...DB.reports.filter(r => r.date === (ui.date || today())).map(r => [r.date, memberLabel(r.memberId), r.plan, r.planAt, r.update, r.updateAt])];
   else if (p === 'monthly') { const { from, to } = monthRange(); rows = [[cfg('member'), 'Visits due', 'Visits done', 'Visit rate %', 'Working days', 'Updates filed', 'Update rate %', 'Late plans', 'Score'], ...allStats(from, to).map(s => [s.m.name, s.due, s.done, s.visitRate, s.days, s.filed, s.reportRate, s.late, s.score])]; }
+  else if (p === 'stakeholder') rows = [[cfg('site'), cfg('region'), cfg('partner') || 'Partner', cfg('member'), 'Progress %', 'Start date', 'Target date', 'Schedule', 'Budget', 'Spent', 'Used %', 'Budget status', cfg('metric') || 'Extra number'], ...reportList().map(q => [q.s.name, q.s.region, q.s.partner, memberLabel(q.s.memberId), q.progress, q.s.start, q.s.end, q.schedule, q.budget, q.spent, q.used, q.money, q.s.metric])];
   else { const f = SCHEMA[p].fields(); rows = [f.map(x => x[1]), ...listRows(p).map(r => f.map(([k]) => k === 'status' || !r[k] ? r[k] ?? '' : show(p, r, k)))]; }
   download(`${p}-${today()}.csv`, toCSV(rows), 'text/csv;charset=utf-8');
 }
@@ -218,9 +253,10 @@ function importCSV(t, text) {
       if (o.select && v) { const m = o.select.find(([, n]) => norm(n) === norm(v)); if (m) v = m[0]; else ok = false; }
       if (o.req && !v) ok = false;
       if (v && o.type === 'date' && (!/^\d{4}-\d\d-\d\d$/.test(v) || isNaN(new Date(v)))) ok = false;
-      if (v && o.type === 'number' && !(Number(v) >= 0)) ok = false;
+      if (v && o.type === 'number' && !(Number(v) >= 0 && Number(v) <= (o.max || Infinity))) ok = false;
       r[k] = v;
     });
+    if (r.start && r.end && r.end < r.start) ok = false;
     ok ? add.push(r) : bad.push(n + 2);
   });
   if (!add.length) return toast('No rows could be imported. Check names and dates (YYYY-MM-DD).');
@@ -237,17 +273,17 @@ const ACTIONS = {
   export: exportCSV, import: () => { const t = page(); pickFile('.csv,text/csv', x => importCSV(t, x)); }, print: () => window.print(),
   backup: () => download(`dashboard-backup-${today()}.json`, JSON.stringify(DB), 'application/json'),
   restore: () => pickFile('.json,application/json', x => { let d; try { d = cleanDB(JSON.parse(x)); } catch (e) { return toast('Not restored. ' + (e instanceof SyntaxError ? 'The file is not valid JSON.' : e.message)); } if (confirm('Replace everything here with this backup?')) { DB = d; commit('Backup restored'); } }),
-  empty: () => { if (confirm('Remove all records and start empty? Download a backup first if you need them.')) { TABLES.forEach(t => DB[t] = []); commit('Ready for your own data'); } },
-  demo: () => { if (confirm('Replace all records with sample data?')) { DB = { ...demoData(), settings: DB.settings }; commit('Sample data loaded'); } },
+  empty: () => { if (confirm('Remove all records and start empty? Download a backup first if you need them.')) { TABLES.forEach(t => DB[t] = []); delete DB.settings.sample; commit('Ready for your own data'); } },
+  demo: k => { if (confirm(`Replace all records and names with the ${TEMPLATES[k].label} sample?`)) { const theme = DB.settings.theme; DB = demoData(k); if (theme) DB.settings.theme = theme; commit(TEMPLATES[k].label + ' sample loaded'); } },
 };
 function applyTheme() { const t = DB.settings.theme; if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; }
 function render() {
   const p = page(); applyTheme(); document.title = `${PAGES[p]()} | ${cfg('appName')}`;
   $('#brand').textContent = cfg('appName'); $('#title').textContent = PAGES[p]();
   $('#today').textContent = new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
-  $('#nav').innerHTML = Object.keys(PAGES).map(k => `<a href="#${k}" ${k === p ? 'aria-current="page"' : ''}>${esc(PAGES[k]())}</a>`).join('');
-  $('#view').innerHTML = SCHEMA[p] ? listPage(p) : { dashboard, reports: reportsPage, rankings, monthly, settings }[p]();
-  if (p === 'settings') $('#set').onsubmit = e => { e.preventDefault(); for (const [k, v] of new FormData(e.target)) DB.settings[k] = v.trim(); if (!(Number(DB.settings.coverageDays) >= 1)) DB.settings.coverageDays = '30'; commit('Settings saved'); };
+  $('#nav').innerHTML = Object.keys(PAGES).filter(k => k !== 'stakeholder' || tracking()).map(k => `<a href="#${k}" ${k === p ? 'aria-current="page"' : ''}>${esc(PAGES[k]())}</a>`).join('');
+  $('#view').innerHTML = SCHEMA[p] ? listPage(p) : { dashboard, stakeholder, reports: reportsPage, rankings, monthly, settings }[p]();
+  if (p === 'settings') $('#set').onsubmit = e => { e.preventDefault(); for (const [k, v] of new FormData(e.target)) DB.settings[k] = v.trim(); if (!(Number(DB.settings.coverageDays) >= 1)) DB.settings.coverageDays = '30'; if (DB.settings.statuses.split('|').filter(x => x.trim()).length !== 4) { delete DB.settings.statuses; return commit('Saved, but the status list needs exactly four levels, so the default is used'); } commit('Settings saved'); };
 }
 function menu(open) { $('#side').classList.toggle('open', open); $('#menu').setAttribute('aria-expanded', open); }
 addEventListener('hashchange', () => { Object.assign(ui, { q: '', filter: '', limit: 50 }); menu(false); render(); scrollTo(0, 0); });
@@ -262,6 +298,7 @@ document.addEventListener('input', e => { if (e.target.id === 'q') { ui.q = e.ta
 document.addEventListener('change', e => {
   if (e.target.id === 'filter') { ui.filter = e.target.value; $('#list').innerHTML = listBody(page()); }
   if (e.target.id === 'day' && e.target.value) { ui.date = e.target.value; render(); }
+  if (e.target.id === 'region') { ui.region = e.target.value; render(); }
   if (e.target.id === 'month' && e.target.value) { ui.month = e.target.value; render(); }
 });
 function tipOn(e) { const t = e.target.closest?.('[data-tip]'), box = $('#tip'); if (!t) return box.hidden = true; box.textContent = t.dataset.tip; box.hidden = false; const r = t.getBoundingClientRect(), w = box.offsetWidth; box.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px'; box.style.top = Math.max(8, r.top - box.offsetHeight - 8) + 'px'; }
