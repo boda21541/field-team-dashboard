@@ -2,16 +2,16 @@
 
 A dashboard and reporting system for organisations that run work in many places at once. Managers see every city on one screen, and stakeholders get a clear report on progress, budget and problems.
 
-**Live demo:** https://boda21541.github.io/field-team-dashboard/ (all data is fictional)
+**Live demo:** https://boda21541.github.io/Portfolio/dashboard-demo/ (all data is fictional)
 
 ## Who it is for
 
 | Setup | Example | Live sample |
 |---|---|---|
-| Construction | A company running projects in several cities tracks progress, contractors, budget and safety visits | [Open](https://boda21541.github.io/field-team-dashboard/?demo=construction) |
-| CSR | A large company tracks CSR funds, implementing partners and people reached for each project | [Open](https://boda21541.github.io/field-team-dashboard/?demo=csr) |
-| School programmes | A programme team tracks labs, training and school visits by district | [Open](https://boda21541.github.io/field-team-dashboard/?demo=schools) |
-| Field teams | Inspections, maintenance, audits or surveys | [Open](https://boda21541.github.io/field-team-dashboard/?demo=field) |
+| Construction | A company running projects in several cities tracks progress, contractors, budget and safety visits | [Open](https://boda21541.github.io/Portfolio/dashboard-demo/?demo=construction) |
+| CSR | A large company tracks CSR funds, implementing partners and people reached for each project | [Open](https://boda21541.github.io/Portfolio/dashboard-demo/?demo=csr) |
+| School programmes | A programme team tracks labs, training and school visits by district | [Open](https://boda21541.github.io/Portfolio/dashboard-demo/?demo=schools) |
+| Field teams | Inspections, maintenance, audits or surveys | [Open](https://boda21541.github.io/Portfolio/dashboard-demo/?demo=field) |
 
 Other work fits too: rename "Project", "City", "Contractor" and the status levels in Settings.
 
@@ -39,7 +39,7 @@ Lists export to CSV, and the Sites, Team, Visits, Inventory and Resources lists 
 
 There is nothing to install. Download the repository and open `index.html`, or host the folder on any static host.
 
-For GitHub Pages: **Settings > Pages > Deploy from a branch > main > / (root)**.
+The public demo is a minified copy in the `dashboard-demo` folder of the Portfolio repository.
 
 ## Use your own data
 
@@ -71,4 +71,4 @@ HTML, CSS and plain JavaScript, with no dependencies.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+All rights reserved. See [LICENSE](LICENSE).
